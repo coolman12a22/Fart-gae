@@ -1,0 +1,160 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>Archon: Island Conquest</title><link rel="icon" href="data:,">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1a110a;--wood:#5b3a1e;--wood2:#8a5a2e;--paper:#ecd9a8;--gold:#f4c542}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#0b1220;color:var(--paper);font:12px Silkscreen,'Courier New',monospace}
+canvas{image-rendering:pixelated;display:block}button,input{font:inherit;color:inherit}small{opacity:.8;line-height:1.5}
+.box{background:var(--wood);border:4px solid var(--ink);box-shadow:inset 0 0 0 3px var(--wood2),4px 4px 0 rgba(0,0,0,.4);padding:10px}
+button{background:var(--wood2);border:3px solid var(--ink);padding:6px 8px;cursor:pointer;text-align:left;box-shadow:inset -3px -3px 0 rgba(0,0,0,.3),inset 3px 3px 0 rgba(255,255,255,.2)}
+button:hover:not(:disabled){background:#a8703a}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid var(--gold)}
+input{background:var(--ink);border:3px solid var(--wood2);padding:8px;width:100%;margin:6px 0 12px}
+#menu{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:12px;overflow:auto;image-rendering:pixelated;background-size:128px;animation:pan 10s linear infinite}
+@keyframes pan{to{background-position:128px 128px}}@media(prefers-reduced-motion:reduce){#menu{animation:none}}
+h1{margin:0;font:clamp(28px,8vw,64px) 'Press Start 2P',monospace;color:var(--gold);text-shadow:4px 4px 0 #5a2d0c,-2px 0 #5a2d0c,0 -2px #5a2d0c,2px 0 #5a2d0c,0 2px #5a2d0c}
+#deco{width:min(448px,90vw);height:auto}#kgs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0 12px}#play{width:100%;text-align:center;background:#3f8a3a;font-size:16px;padding:12px}
+#game{position:fixed;inset:0}#c{position:absolute;inset:0;touch-action:none}
+#hud{position:absolute;left:8px;top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 10px;max-width:calc(100vw - 16px)}#hint,#tip{width:100%;font-size:11px;line-height:1.5}#tip{color:var(--gold)}#hud button{padding:2px 8px}
+#side{position:absolute;right:8px;top:8px;bottom:8px;width:250px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+#bg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:8px 0}#bg button{padding:4px;text-align:center}#bg canvas{width:32px;height:32px;margin:auto}
+.dot{display:inline-block;width:10px;height:10px;margin-right:6px}#sc div{margin-bottom:6px}#mm{width:100%;height:auto}
+#toast{position:absolute;left:8px;bottom:8px;display:flex;flex-direction:column;gap:6px}#ban{position:absolute;left:50%;top:70px;transform:translateX(-50%);display:none;text-align:center;font-size:14px;line-height:1.8}
+@media(min-width:701px){#hud{max-width:calc(100vw - 290px)}}@media(max-width:700px){#side{top:auto;width:auto;left:8px;max-height:40%}#toast{bottom:auto;top:100px}#mm{max-height:80px;width:auto}}
+</style></head><body>
+<div id="menu"><h1>ARCHON</h1><canvas id="deco" width="112" height="16"></canvas>
+<div class="box" style="width:min(460px,100%)"><label>Your name<input id="nm" maxlength="12" placeholder="Ruler"></label>Choose your kingdom<div id="kgs"></div><button id="play">Play</button><p id="mst"></p>
+<small>Drag to pan, scroll to zoom. Click land beside your territory to claim or attack it. Click your own tile to select it, build with keys 1-0, and click it again to recruit. Strategy: surround enemy tiles to flank (+12% per side), keep your land compact (defenders get +6% per friendly neighbour), place Farms beside Villages for bonus gold, build Barracks to train units for free, and use Ports to attack coasts up to 9 tiles away. Capturing buildings plunders gold. Hold 40% of the island to win.</small></div></div>
+<div id="game" style="display:none"><canvas id="c"></canvas>
+<div id="hud" class="box"><span id="res"></span><button id="zi">+</button><button id="zo">-</button><button id="hm">Home</button><button id="mvb">Move: off</button><span id="st"></span><div id="hint"></div><div id="tip"></div></div>
+<div id="side"><div class="box" id="sc"></div><div class="box"><div id="sel"></div><div id="bg"></div><button id="rcb" style="width:100%">Recruit</button><p><small id="desc">Select a tile to build.</small></p></div><div class="box"><canvas id="mm"></canvas></div></div>
+<div id="toast"></div><div id="ban" class="box"></div></div>
+<script>
+const $=id=>document.getElementById(id),T=16,esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const PC=['#e5484d','#3e8ef7','#f5a524','#a46bea'],PCA=PC.map(c=>c+'38'),TN=['Water','Grass','Forest','Mountain','Desert','Beach'];
+const KN=[['Merchant Republic','+25% gold income'],['Military Empire','Cheaper recruits, stronger attacks'],['Highland Clans','Cheap mountains, tougher defence'],['Expansionist','Free unit on every claim']];
+const BI=[0,['Village',60,'+3 gold/s, +1 per adjacent Farm'],['Barracks',90,'Trains +1 unit every 5s. Recruits 3 for the price of 2'],['Fortress',120,'Defence x1.6'],['Farm',40,'+1.5 gold/s, grass only'],['Market',140,'+4 gold/s'],['Mine',80,'+5 gold/s, mountain or desert'],['Watchtower',50,'Sees 5 tiles out'],['Castle',250,'Defence x2.4, trains units, sees 3'],['Port',90,'+2 gold/s, coast only. Launches sea attacks up to 9 tiles away'],['Academy',150,'Recruits cost less']];
+let sd=7;const rn=()=>(sd=(sd*1664525+1013904223)>>>0)/4294967296,ri=n=>rn()*n|0,mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const rr=(g,c,x,y,w,h)=>{g.fillStyle=c;g.fillRect(x,y,w||1,h||1)},sc=(g,cols,n)=>{for(let k=0;k<n;k++)rr(g,cols[ri(cols.length)],ri(T),ri(T))};
+const HT=[0,.3,.6,1,.2,.1],PR=[0,3,4,5,2,1];
+const tree=(g,x,y)=>{rr(g,'rgba(0,0,0,.28)',x,y+7,7,2);rr(g,'#5a3a1e',x+2,y+5,2,3);rr(g,'#1f5a2a',x+1,y+4,5,1);rr(g,'#2f7a35',x,y+2,6,2);rr(g,'#2f7a35',x+1,y,4,2);rr(g,'#4a9a45',x+1,y+1,2,2);rr(g,'#7fd070',x+1,y,2,1);rr(g,'#1f5a2a',x+5,y+2,1,2)};
+const peak=(g,cx,top,h)=>{for(let y=0;y<h;y++){const hw=(y>>1)+1;for(let x=-hw;x<=hw;x++)rr(g,y<3?(x<=0?'#f6f9fc':'#cfd9e6'):x<0?'#b8b8c4':x===0?'#8e8e9a':(ri(5)?'#5a5a68':'#4a4a56'),cx+x,top+y)}rr(g,'rgba(0,0,0,.25)',cx+(h>>1)+1,top+h-2,4,2)};
+const dune=(g,x,y,w)=>{rr(g,'#f0d890',x,y,w,1);rr(g,'#c4a050',x+1,y+1,w-1,1);rr(g,'#d4b060',x+2,y+2,w-3,1)};
+const TX=[[],[],[],[],[],[]],BGC=['#2a64ad','#5fa83f','#4a8a35','#6d6d78','#e0c070','#ecdca4'];
+for(let t=0;t<6;t++)for(let v=0;v<4;v++){const c=mk(T,T),g=c.getContext('2d');rr(g,BGC[t],0,0,T,T);
+  if(t===0){sc(g,['#245a9c','#2f6db5'],26);for(let r=2;r<T;r+=4){const x=(v*4+r*3)%13;rr(g,'#5fa6e6',x,r,3,1);rr(g,'#bfe4ff',x+1,r-1,1,1)}}
+  if(t===1||t===2){sc(g,t===1?['#4f9435','#74bb4d','#5fa83f','#86cc5c']:['#3f7a2b','#4a8a35'],50);
+    if(t===1){for(let k=0;k<4;k++){const x=ri(T),y=1+ri(14);rr(g,'#3f7a2b',x,y);rr(g,'#86cc5c',x,y-1)}if(v>1)rr(g,['#f4d84a','#fff','#f08ab4'][v-2+ri(2)],ri(T),ri(T));if(v===3)rr(g,'#9a9aa4',ri(14),ri(14),2,1)}
+    else[[1,0],[9,1],[4,7],[11,8]].forEach(([x,y])=>tree(g,x+ri(2),y+ri(2)))}
+  if(t===3){sc(g,['#7a7a86','#5f5f6a','#6d6d78'],44);peak(g,4+ri(3),ri(3),9+ri(3));peak(g,11,6+ri(2),8)}
+  if(t===4){sc(g,['#d0b060','#ecd088','#e0c070'],44);dune(g,ri(6),2+ri(3),8);dune(g,ri(6),9+ri(3),7);if(v===3){const x=2+ri(9),y=ri(7);rr(g,'#3f8a3a',x,y,2,6);rr(g,'#3f8a3a',x-1,y+2,1,2);rr(g,'#3f8a3a',x+2,y+1,1,3);rr(g,'#6fb060',x,y,1,6)}}
+  if(t===5){sc(g,['#dccb8c','#f4e8bb','#d4c080'],44);for(let k=0;k<2;k++)rr(g,'#c4b080',ri(14),ri(T),2,1);if(v===0)rr(g,'#fff',ri(T),ri(T))}
+  TX[t].push(c)}
+const TR=[];for(let t=1;t<6;t++){TR[t]=[];for(let e=0;e<4;e++){const c=mk(T,T),g=c.getContext('2d');for(let k=0;k<T;k++)for(let d=0;d<3;d++)if(rn()<[.65,.35,.12][d])rr(g,BGC[t],e<2?(e?15-d:d):k,e<2?k:(e===2?d:15-d));TR[t].push(c)}}
+function depth(){const d=new Uint8Array(W*H).fill(255),q=[];for(let i=0;i<W*H;i++)if(map[i]){d[i]=0;q.push(i)}
+  for(let h=0;h<q.length;h++){const i=q[h],x=i%W;for(const j of [x>0?i-1:-1,x<W-1?i+1:-1,i>=W?i-W:-1,i<W*H-W?i+W:-1])if(j>=0&&d[j]===255){d[j]=d[i]+1;q.push(j)}}return d}
+const NB=i=>{const x=i%W,r=[];if(x>0)r.push(i-1);if(x<W-1)r.push(i+1);if(i>=W)r.push(i-W);if(i<W*H-W)r.push(i+W);return r},CL=[0,1,1,2,1,1],DF=[0,1,1.4,1.8,1,1],BF={3:1.6,8:2.4},RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// hillshade: smooth a height field, light from the north-west
+function shade(){const t=[],E=new Float32Array(W*H),o=new Float32Array(W*H);for(let i=0;i<W*H;i++)t[i]=map[i]?HT[map[i]]:-.4;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0,c=0;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<W&&Y<H){s+=t[Y*W+X];c++}}E[y*W+x]=s/c}
+  const g=i=>E[Math.max(0,Math.min(W*H-1,i))];for(let i=0;i<W*H;i++)o[i]=g(i+1)+g(i+W)-g(i-1)-g(i-W);return o}
+const PL={k:'#1c1410',r:'#c8402f',R:'#8f2a20',w:'#efe3c4',W:'#c9b98f',b:'#8a5a2e',y:'#f4c542',g:'#b4b4bc',G:'#74747e',n:'#4f9a3a',t:'#e0c070',u:'#3e7fd8',p:'#8a56d0'};
+const SP=[0,'...RR...|..rrrr..|.rrrrrr.|rrrrrrrr|.wwwwww.|.wkwwyw.|.wkwwww.|.kkkkkk.','.c......|.cc.....|.bbbbbb.|bbbbbbbb|bGGbbGGb|bGGbbGGb|bGGbbGGb|kkkkkkkk',
+'g.g..g.g|gggggggg|gGgggGgg|gggkkggg|gGgkkgGg|gggkkggg|GGGkkGGG|kkkkkkkk','.....RR.|....rrrr|....wwww|....wkww|tntntntn|ntntntnt|tntntntn|bbbbbbbb',
+'..bbbb..|.rwrwrw.|rwrwrwrw|.b....b.|.b.yy.b.|.bttttb.|.bttttb.|kkkkkkkk','..GGGG..|.GggggG.|GggbbggG|Ggbkkbgg|Ggbkkbgg|Gbbkkbbg|Gkkkkkkg|GGGGGGGG',
+'.g.gg.g.|.gggggg.|..gGGg..|..gkkg..|..gGGg..|..gGGg..|.gGGGGg.|.kkkkkk.','c..cc..c|gg.gg.gg|gggggggg|gGggggGg|gGgkkgGg|gggkkggg|gGgkkgGg|kkkkkkkk',
+'....b...|...bbc..|..bbbcc.|bbbbbbbb|.uuuuuu.|bbbbbbbb|b.b..b.b|b.b..b.b','...yy...|..pppp..|.pppppp.|.wwwwww.|.wuwwuw.|.wwkkww.|.wwkkww.|kkkkkkkk',
+'.g..g...|.gg.gg..|.gG.gG.g|.gG.Gg.g|.gG..g.G|.gGg.gGG|GGgGGgGG|tttttttt'],sCache={};
+function spr(id,o){const key=id+'_'+o;if(sCache[key])return sCache[key];const c=mk(T,T),g=c.getContext('2d');
+  SP[id].split('|').forEach((row,y)=>{for(let x=0;x<8;x++){const ch=row[x];if(ch!=='.')rr(g,ch==='c'?(PC[o]||PC[0]):PL[ch],x*2,y*2,2,2)}});
+  g.globalCompositeOperation='source-atop';rr(g,'rgba(255,255,255,.2)',0,0,5,T);rr(g,'rgba(0,0,0,.28)',11,0,5,T);rr(g,'rgba(0,0,0,.2)',0,12,T,4);g.globalCompositeOperation='source-over';
+  // texture pass: brick/stone courses, grain noise and a dark outline so structures read clearly on any terrain
+  const im=g.getImageData(0,0,T,T),d=im.data,op=[];for(let k=0;k<T*T;k++)op[k]=d[k*4+3]>0;
+  for(let y=0;y<T;y++)for(let x=0;x<T;x++){const k=y*T+x;
+    if(op[k]){const n=((x*92837111^y*689287499)>>>0)%7-3,mo=y%4===3||((x+(y>>2)*2)%4===0&&y%4>0)?-16:0;for(let q=0;q<3;q++)d[k*4+q]=Math.max(0,Math.min(255,d[k*4+q]+n*3+mo))}
+    else if(op[k-T]||op[k+T]||(x>0&&op[k-1])||(x<T-1&&op[k+1])){d[k*4]=24;d[k*4+1]=16;d[k*4+2]=10;d[k*4+3]=255}}
+  g.putImageData(im,0,0);return sCache[key]=c}
+const dg=$('deco').getContext('2d');[[1,1],[4,2],[7,3],[8,0],[10,3],[6,1],[9,0]].forEach(([k,o],i)=>dg.drawImage(spr(k,o),i*16,0));
+{const b=mk(32,32),g=b.getContext('2d');TX[0].forEach((t,i)=>g.drawImage(t,i%2*16,(i>>1)*16));$('menu').style.backgroundImage='url('+b.toDataURL()+')'}
+let kg=0;KN.forEach((k,i)=>{const b=document.createElement('button');b.innerHTML='<b>'+k[0]+'</b><br><small>'+k[1]+'</small>';b.onclick=()=>{kg=i;[...$('kgs').children].forEach((x,j)=>x.style.outline=j===i?'3px solid var(--gold)':'')};$('kgs').appendChild(b)});$('kgs').children[0].click();
+try{$('nm').value=localStorage.nm||''}catch(e){}
+let SH,mv=0,ws,W,H,map,me=0,S,seen,sel=-1,hov=-1,fit=0,dr=null,D,MM=mk(1,1);const cam={x:0,y:0,z:22},C=$('c'),X=C.getContext('2d'),M=$('mm').getContext('2d');
+const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
+for(let k=1;k<=10;k++){const b=document.createElement('button');b.id='b'+k;b.innerHTML='<canvas width="16" height="16"></canvas><small>'+k%10+': '+BI[k][1]+'g</small>';b.onclick=()=>send({t:'build',i:sel,b:k});b.onmouseover=()=>$('desc').textContent=BI[k][0]+': '+BI[k][2];$('bg').appendChild(b)}
+const icons=()=>{for(let k=1;k<=10;k++){const g=$('b'+k).firstChild.getContext('2d');g.clearRect(0,0,T,T);g.drawImage(spr(k,me),0,0)}};
+$('rcb').onclick=()=>send({t:'recruit',i:sel});
+$('play').onclick=()=>{if(ws&&ws.readyState<2)return;try{localStorage.nm=$('nm').value}catch(e){}$('menu').style.display='none';$('game').style.display='block';rs();conn()};
+function conn(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>{$('st').textContent='';send({t:'name',n:$('nm').value||'Ruler',k:kg})};
+  ws.onclose=()=>{$('st').textContent='Reconnecting...';setTimeout(conn,2000)};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==='init'){W=m.w;H=m.h;map=m.map;me=m.me;sel=-1;S=null;seen=new Uint8Array(W*H);MM=mk(W,H);$('mm').width=W;$('mm').height=H;fit=1;D=depth();SH=shade();icons()}
+    else if(m.t==='full'){ws.onclose=null;$('game').style.display='none';$('menu').style.display='flex';$('mst').textContent='Match full (4 players). Try again soon.'}
+    else if(m.t==='s'){S=m;for(let i=0;i<W*H;i++)if(m.o.charCodeAt(i)!==35)seen[i]=1;
+      if(fit){fit=0;for(let i=0;i<W*H;i++)if(m.o.charCodeAt(i)===48+me&&m.b.charCodeAt(i)===56){cam.x=i%W-C.width/cam.z/2;cam.y=(i/W|0)-C.height/cam.z/2}}
+      ui();mini();m.ev.forEach(toast)}}}
+function toast(s){const d=document.createElement('div');d.className='box';d.textContent=s;$('toast').appendChild(d);setTimeout(()=>d.remove(),4000)}
+function ui(){const t=sel>=0&&S.o.charCodeAt(sel)===48+me,bd=t?S.b.charCodeAt(sel)-48:0,m=sel>=0?map[sel]:0;
+  $('res').innerHTML='<b>Gold</b> '+S.gold+' ('+(S.inc>=0?'+':'')+S.inc+'/s) &nbsp;<b>Units</b> '+S.units;
+  $('sc').innerHTML=S.ps.map((q,k)=>'<div><span class="dot" style="background:'+PC[k]+'"></span>'+esc(q.n)+' '+(q.d?'(out)':q.c+' tiles')+(k===me?' *':'')+'<br><small>'+KN[q.k][0]+'</small></div>').join('');
+  $('sel').textContent=t?TN[m]+', '+(S.g.charCodeAt(sel)-48)+' units'+(bd?', '+BI[bd][0]:''):'Click one of your tiles';
+  for(let k=1;k<=10;k++){const v=k===4?m===1:k===6?m===3||m===4:k===9?[sel-1,sel+1,sel-W,sel+W].some(j=>j>=0&&j<W*H&&!map[j]):true;$('b'+k).disabled=!(t&&bd===0&&v&&S.gold>=BI[k][1])}
+  const big=bd===2||bd===8,rc=S.rc*(big?2:1);$('rcb').textContent='Recruit +'+(big?'3 units':'1 unit')+', '+rc+'g (R)';$('rcb').disabled=!(t&&S.gold>=rc);
+  $('hint').textContent=t?'Click a neighbouring tile to claim or attack. Click this tile again to recruit. Keys 1-0 build, M move mode, Esc deselects.':'Click land next to your territory to claim or attack it. Click your own tile to build or recruit.';tip();
+  $('ban').style.display=S.over?'block':'none';$('ban').innerHTML='<b>'+esc(S.win)+'</b> conquers the island!<br>New map in '+S.over+'s'}
+function mini(){const g=MM.getContext('2d'),d=g.createImageData(W,H),MC=[[47,109,181],[91,159,61],[63,122,43],[125,125,134],[220,187,104],[234,217,160]];
+  for(let i=0;i<W*H;i++){let c=[11,18,32];if(seen[i]){const oc=S.o.charCodeAt(i);c=MC[map[i]];if(oc===35)c=c.map(v=>v*.5);else if(oc!==46){const h=PC[oc-48];c=[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5),16)]}}
+    d.data.set([c[0],c[1],c[2],255],i*4)}g.putImageData(d,0,0)}
+const rs=()=>{C.width=innerWidth;C.height=innerHeight},tileAt=(px,py)=>{const x=Math.floor(cam.x+px/cam.z),y=Math.floor(cam.y+py/cam.z);return x<0||y<0||x>=W||y>=H?-1:y*W+x};
+const zoom=(f,px,py)=>{const z=Math.max(3,Math.min(48,cam.z*f)),tx=cam.x+px/cam.z,ty=cam.y+py/cam.z;cam.z=z;cam.x=tx-px/z;cam.y=ty-py/z};
+function click(i,sh){if(!S||i<0)return;const oc=S.o.charCodeAt(i),adj=sel>=0&&sel!==i&&Math.abs(i%W-sel%W)+Math.abs((i/W|0)-(sel/W|0))===1;
+  if(oc===35)sel=-1;
+  else if((sh||mv)&&adj&&map[i])send({t:'go',i:sel,j:i});
+  else if(oc===48+me){if(sel===i)send({t:'recruit',i});else sel=i}
+  else if(map[i])send({t:'take',j:i});else sel=-1;ui()}
+function home(){if(!S)return;let f=-1;for(let i=0;i<W*H;i++)if(S.o.charCodeAt(i)===48+me){if(f<0)f=i;if(S.b.charCodeAt(i)===56){f=i;break}}if(f>=0){cam.x=f%W-C.width/cam.z/2;cam.y=(f/W|0)-C.height/cam.z/2}}
+function est(oc){if(oc===35||oc===48+me||!map[hov])return'';const K=S.ps[me].k,sr=NB(hov).filter(s=>S.o.charCodeAt(s)===48+me);if(!sr.length)return'';
+  const sp=sr.reduce((a,s)=>a+Math.max(0,S.g.charCodeAt(s)-49),0);
+  if(oc===46){const c=K===2&&map[hov]===3?1:CL[map[hov]],gm=Math.max(...sr.map(s=>S.g.charCodeAt(s)-48));return' | claim cost '+Math.max(0,c+1-gm)*S.rc+'g'}
+  const q=S.ps[oc-48],b=S.b.charCodeAt(hov)-48,df=(S.g.charCodeAt(hov)-48+.5)*DF[map[hov]]*(BF[b]||1)*(q.k===2?1.25:1)*(1+.06*NB(hov).filter(s=>S.o.charCodeAt(s)===oc).length),at=sp*(1+.12*Math.min(3,sr.length-1))*(K===1?1.15:1);
+  return' | your power '+at.toFixed(0)+' vs '+df.toFixed(0)+(at>df*1.1?' (should win)':at>df*.9?' (risky)':' (too weak)')}
+function tip(){const el=$('tip');if(!S||hov<0||!seen[hov]){el.textContent='';return}const oc=S.o.charCodeAt(hov),b=S.b.charCodeAt(hov)-48,g=S.g.charCodeAt(hov)-48;
+  el.textContent=TN[map[hov]]+(oc===35?' (out of sight)':oc===46?', unclaimed':oc===48+me?', yours':', '+S.ps[oc-48].n)+(oc!==35&&b>0?', '+(b===11?'ancient ruins':BI[b][0]):'')+(oc!==35&&g>0?', '+g+' units':'')+est(oc)}
+C.onpointerdown=e=>{dr={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,m:0};C.setPointerCapture(e.pointerId)};
+C.onpointermove=e=>{const hv=tileAt(e.clientX,e.clientY);if(hv!==hov){hov=hv;tip()}if(!dr)return;const dx=e.clientX-dr.x,dy=e.clientY-dr.y;if(Math.abs(dx)+Math.abs(dy)>5)dr.m=1;if(dr.m){cam.x=dr.cx-dx/cam.z;cam.y=dr.cy-dy/cam.z}};
+C.onpointerup=e=>{if(dr&&!dr.m)click(tileAt(e.clientX,e.clientY),e.shiftKey);dr=null};
+C.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.15:1/1.15,e.clientX,e.clientY)};C.oncontextmenu=e=>{e.preventDefault();sel=-1;if(S)ui()};
+$('zi').onclick=()=>zoom(1.25,C.width/2,C.height/2);$('zo').onclick=()=>zoom(.8,C.width/2,C.height/2);
+$('mm').onpointerdown=e=>{const r=e.target.getBoundingClientRect();cam.x=(e.clientX-r.left)/r.width*W-C.width/cam.z/2;cam.y=(e.clientY-r.top)/r.height*H-C.height/cam.z/2};
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;const k=e.key,d={ArrowLeft:[-3,0],a:[-3,0],ArrowRight:[3,0],d:[3,0],ArrowUp:[0,-3],w:[0,-3],ArrowDown:[0,3],s:[0,3]}[k];
+  if(d){cam.x+=d[0];cam.y+=d[1]}else if(k==='Escape'){sel=-1;if(S)ui()}else if(k==='h')home();else if(k==='m')$('mvb').click();else if(k==='+'||k==='=')$('zi').click();else if(k==='-')$('zo').click();else if(k==='r')$('rcb').click();else if(/^[0-9]$/.test(k))$('b'+(k==='0'?10:k)).click()});
+$('hm').onclick=home;$('mvb').onclick=()=>{mv=!mv;$('mvb').textContent='Move: '+(mv?'ON':'off');$('mvb').style.background=mv?'#3f8a3a':''};C.onpointerleave=()=>{hov=-1;tip()};
+addEventListener('resize',rs);rs();
+function loop(t){requestAnimationFrame(loop);if(!S)return;try{draw(t)}catch(e){console.error(e)}}
+function draw(t){const z=cam.z,cw=C.width,ch=C.height,fr=RM?0:t/700|0;X.imageSmoothingEnabled=false;X.fillStyle='#0b1220';X.fillRect(0,0,cw,ch);
+  cam.x=Math.max(-4,Math.min(W-cw/z+4,cam.x));cam.y=Math.max(-4,Math.min(H-ch/z+4,cam.y));
+  const x0=Math.max(0,cam.x|0),y0=Math.max(0,cam.y|0),x1=Math.min(W,Math.ceil(cam.x+cw/z)),y1=Math.min(H,Math.ceil(cam.y+ch/z)),sz=Math.ceil(z),e=Math.max(2,z/8|0),f=Math.max(1,z/10|0),mc=48+me,O=S.o,at=(x,y)=>x<0||y<0||x>=W||y>=H?0:map[y*W+x];
+  X.textAlign='right';X.textBaseline='bottom';X.font='bold '+Math.max(9,z*.36|0)+'px Silkscreen,monospace';X.lineWidth=3;X.strokeStyle='#111';
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=y*W+x,sx=Math.round((x-cam.x)*z),sy=Math.round((y-cam.y)*z);if(!seen[i])continue;
+    const m=map[i],oc=O.charCodeAt(i),h=(x*7+y*13)&3,nm=[at(x-1,y),at(x+1,y),at(x,y-1),at(x,y+1)];
+    X.drawImage(TX[m][m?h:(h+fr)&3],sx,sy,sz,sz);
+    if(m)nm.forEach((q,k)=>{if(q&&PR[q]>PR[m])X.drawImage(TR[q][k],sx,sy,sz,sz)});
+    else{const d=Math.min(4,D[i]);X.fillStyle=d<2?'rgba(130,215,240,.22)':'rgba(4,24,70,'+(.08*d)+')';X.fillRect(sx,sy,sz,sz)}
+    if(m){const s=SH[i],a=Math.min(.32,Math.abs(s)*.4);if(a>.03){X.fillStyle=s>0?'rgba(255,250,220,'+a+')':'rgba(10,10,40,'+a*1.1+')';X.fillRect(sx,sy,sz,sz)}
+      if(((x*374761393+y*668265263)>>>0)%7===0){X.fillStyle='rgba(0,0,0,.05)';X.fillRect(sx,sy,sz,sz)}}
+    if(HT[nm[0]]-HT[m]>.25){X.fillStyle='rgba(0,0,0,.22)';X.fillRect(sx,sy,Math.ceil(z*.3),sz)}
+    if(HT[nm[2]]-HT[m]>.25){X.fillStyle='rgba(0,0,0,.2)';X.fillRect(sx,sy,sz,Math.ceil(z*.25))}
+    if(m){X.fillStyle='rgba(255,255,255,.7)';nm.forEach((q,k)=>{if(!q){if(k<2)X.fillRect(k?sx+sz-f:sx,sy,f,sz);else X.fillRect(sx,k===2?sy:sy+sz-f,sz,f)}})}
+    if(oc===35){X.fillStyle='rgba(8,12,24,.6)';X.fillRect(sx,sy,sz,sz);continue}
+    const o=oc===46?-1:oc-48;
+    if(o>=0){X.fillStyle=PCA[o];X.fillRect(sx,sy,sz,sz);X.fillStyle=PC[o];
+      if(x===0||O.charCodeAt(i-1)!==oc)X.fillRect(sx,sy,e,sz);if(x===W-1||O.charCodeAt(i+1)!==oc)X.fillRect(sx+sz-e,sy,e,sz);
+      if(y===0||O.charCodeAt(i-W)!==oc)X.fillRect(sx,sy,sz,e);if(y===H-1||O.charCodeAt(i+W)!==oc)X.fillRect(sx,sy+sz-e,sz,e)}
+    else if(m&&z>=10&&((x>0&&O.charCodeAt(i-1)===mc)||(x<W-1&&O.charCodeAt(i+1)===mc)||(y>0&&O.charCodeAt(i-W)===mc)||(y<H-1&&O.charCodeAt(i+W)===mc))){X.fillStyle='rgba(255,255,255,.4)';X.fillRect(sx+sz*.4,sy+sz*.4,sz*.2,sz*.2)}
+    const b=S.b.charCodeAt(i)-48;if(b>0){X.fillStyle='rgba(0,0,0,.28)';X.fillRect(sx+sz*.12,sy+sz*.82,sz*.78,sz*.14);X.drawImage(spr(b,o),sx,sy,sz,sz)}
+    const g=S.g.charCodeAt(i)-48;if(g>0&&z>=14){X.strokeText(g,sx+sz-1,sy+sz);X.fillStyle='#fff';X.fillText(g,sx+sz-1,sy+sz)}}
+  for(const [i,c] of [[hov,'rgba(255,255,255,.5)'],[sel,'#fff']])if(i>=0){X.strokeStyle=c;X.lineWidth=2;X.strokeRect(Math.round((i%W-cam.x)*z)+1,Math.round(((i/W|0)-cam.y)*z)+1,sz-2,sz-2)}
+  if(sel>=0)for(const j of NB(sel)){const c=O.charCodeAt(j);if(!map[j]||c===mc||c===35)continue;X.fillStyle=c===46?'rgba(120,255,120,.3)':'rgba(255,70,70,.32)';X.fillRect(Math.round((j%W-cam.x)*z),Math.round(((j/W|0)-cam.y)*z),sz,sz)}
+  const tt=RM?0:t;for(let k=0;k<5;k++){const cx=((tt/1800+k*37)%(W+60)-30-cam.x)*z,cy=((k*23+k*k*7)%H-cam.y)*z+Math.sin(tt/4000+k)*z*2,r=z*(7+k*2),gr=X.createRadialGradient(cx,cy,0,cx,cy,r);gr.addColorStop(0,'rgba(5,15,40,.2)');gr.addColorStop(1,'rgba(5,15,40,0)');X.fillStyle=gr;X.fillRect(cx-r,cy-r,2*r,2*r)}
+  const vg=X.createRadialGradient(cw/2,ch/2,Math.min(cw,ch)*.35,cw/2,ch/2,Math.hypot(cw,ch)*.6);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,10,.45)');X.fillStyle=vg;X.fillRect(0,0,cw,ch);
+  M.drawImage(MM,0,0);M.strokeStyle='#fff';M.lineWidth=1;M.strokeRect(cam.x,cam.y,cw/z,ch/z)}
+requestAnimationFrame(loop);
+</script></body></html>
